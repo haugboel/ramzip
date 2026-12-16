@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ramzip"
+description = "Compressed storage of data from the adaptive mesh refinement code RAMSES"
+readme = "README.md"
+license = {text = "CECILL-2.1"}
+authors = [{name = "Troels Haugbølle", email = "haugboel@nbi.ku.dk"}]
+requires-python = ">=3.10"
+dependencies = ["numpy", "numba", "zstandard"]
+dynamic = ["version"]
+classifiers = [
+    "License :: OSI Approved :: CEA CNRS Inria Logiciel Libre License, version 2.1 (CeCILL-2.1)",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
+
+[project.scripts]
+ramzip = "ramzip.commands:ramzip"
+ramunzip = "ramzip.commands:ramunzip"
+
+[tool.setuptools.dynamic]
+version = {attr = "ramzip.version.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ramzip = ["options.ini"]

@@ -153,6 +153,7 @@ Author, citation and licence
 Troels Haugbølle, Niels Bohr Institute, University of Copenhagen
 haugboel@nbi.ku.dk
 https://orcid.org/0000-0002-9422-8684
+doi: 10.5281/zenodo.25298138
 
 If you use ramzip for a publication, please cite it, see CITATION.cff.
 

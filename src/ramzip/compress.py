@@ -2,7 +2,7 @@
 
 Before the file gets its final name it is tested twice:
   - The result is restored in memory and compared with every byte of the original. If the options ask for single
-    precision, it is compared with the original after rounding. For particles = cell each position is checked.
+    precision, the data are compared with the original after rounding. For particles = cell each position is checked.
   - With option validate it is also uncompressed to files, e.g. in /dev/shm, and these are compared with the original
     to measure the difference in each variable. See validate.py.
 The results are added to ramzip.log in the folder of the compressed file. The original is never changed. It is only
@@ -43,7 +43,7 @@ def _verify(output, filename, out, options, pool, log):
     log('verifying: restoring the compressed file in memory and comparing with the original')
     meta = out.meta
     original = OutputChecker(output, meta)
-    restore(Reader(filename), original, pool, meta['dtype'].get('part', 'f8'), lambda text: None)
+    restore(Reader(filename), original, pool, 'native', lambda text: None)
     rounded = ' after rounding' if meta['source_type'] != meta['dtype'] else ''
     lines = [f'verified in memory: everything stored is identical to the original{rounded}']
     if options['particles'] == 'cell' and 'part' in meta['stems']:
@@ -63,7 +63,7 @@ def _validate(output, filename, options, pool, log):
     with tempfile.TemporaryDirectory(dir=folder, prefix='ramzip_') as tmp:
         log(f'validating: uncompressing to {tmp}')
         try:
-            uncompress(filename, tmp, options['particle_files'], pool, lambda text: None)
+            uncompress(filename, tmp, 'native', pool, lambda text: None)
         except RamzipError as error:
             raise RamzipError(f'validation: {error}. Another folder: -validate-folder. Without: -no-validate') from None
         log('validating: comparing the files with the original')

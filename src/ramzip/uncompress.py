@@ -1,8 +1,12 @@
 """Restore a RAMSES output from a ramzip'ed file.
 
-The checksum of every file is compared with that of the original (after rounding, if the compressed file is in single
-precision). This is not possible for grav files if only the potential is stored, and for particle files if particles =
-cell, or if they are written in another precision than that of the compressed file.
+By default the files have the precision of the original, also if the data are stored in single precision. The headers
+are then identical to the original, which keeps for example the time in double precision. With precision single or
+double all files are written in that precision instead.
+
+The checksum of every file is compared with that of the original (after rounding the data, if the compressed file has
+them in single precision). This is not possible for grav files if only the potential is stored, for particle files if
+particles = cell, and for files that are written in another precision than the original.
 """
 import os
 import re
@@ -10,7 +14,7 @@ import shutil
 
 from ramzip.core.container import Reader
 from ramzip.core.errors import RamzipError
-from ramzip.core.restore import restore
+from ramzip.core.restore import output_types, restore
 from ramzip.core.output_io import OutputWriter, checksum
 
 
@@ -26,26 +30,26 @@ def _prepare(path, names, force):
         os.remove(name)
 
 
-def uncompress(filename, path, particle_files, pool, log, force=False):
+def uncompress(filename, path, precision, pool, log, force=False):
     """Restore an output in folder path, which must be empty or new, unless force is set.
-    particle_files: native, double or single"""
+    precision: native (as the original), single or double"""
     reader = Reader(filename)
     meta = reader.meta
     os.makedirs(path, exist_ok=True)
     if os.listdir(path) and not force:
         raise RamzipError(f'{path} is not empty. Use -force to overwrite the files of this output')
     sizes, expected = dict(meta['sizes']), dict(meta['checksums'])
-    particle_type = {'native': meta['source_type'].get('part'), 'double': 'f8', 'single': 'f4'}[particle_files]
-    if meta['dtype'].get('part', particle_type) != particle_type:
-        for name in [n for n in sizes if n.startswith(meta['stems']['part'])]:
-            sizes[name] *= 2                            # upper limit
-            expected.pop(name, None)
+    for kind, dtype in output_types(meta, precision).items():
+        if dtype != meta['source_type'][kind]:
+            for name in [n for n in sizes if n.startswith(meta['stems'][kind])]:
+                sizes[name] *= 2 if dtype == 'f8' else 1        # upper limit
+                expected.pop(name, None)
     replaced = sum(os.lstat(os.path.join(path, n)).st_size for n in sizes if os.path.lexists(os.path.join(path, n)))
     if shutil.disk_usage(path).free + replaced < sum(sizes.values()):
         raise RamzipError(f'Not enough space for {path}: {sum(sizes.values()) / 1e9:.1f} GB')
 
     _prepare(path, sizes, force)
-    restore(reader, OutputWriter(path), pool, particle_type, log)
+    restore(reader, OutputWriter(path), pool, precision, log)
     log('checksums')
     found = pool.map(lambda name: checksum(os.path.join(path, name)), expected)
     bad = [name for name, x in zip(expected, found) if x != expected[name]]
@@ -54,8 +58,8 @@ def uncompress(filename, path, particle_files, pool, log, force=False):
     rounded = ' after rounding' if meta['source_type'] != meta['dtype'] else ''
     log(f'done: {len(sizes)} files. {len(expected)} have the same checksum as the original{rounded}')
     if len(expected) < len(sizes):
-        log(f'{len(sizes) - len(expected)} files have no checksum: derived acceleration, or particles in another '
-            f'precision or order')
+        log(f'{len(sizes) - len(expected)} files have no checksum: derived acceleration, particles in another order, '
+            f'or another precision than the original')
 
 
 def _uncompress_headers(filename, path, force):
@@ -91,7 +95,10 @@ def unzip_output(filename, path, options, pool, log):
     if options['headers']:
         log('restored ' + ' '.join(_uncompress_headers(filename, path, options['force'])))
         return path
-    uncompress(filename, path, options['particle_files'], pool, log, options['force'])
+    if options['single'] and options['double']:
+        raise RamzipError('single and double are not possible together')
+    precision = 'single' if options['single'] else 'double' if options['double'] else 'native'
+    uncompress(filename, path, precision, pool, log, options['force'])
     if remove:
         _flush(path)
         os.remove(filename)

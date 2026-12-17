@@ -5,8 +5,8 @@ import threading
 
 import numpy as np
 
-from ramzip.core.layout import (FIRST_TRACER, ID, VELOCITY, compare_cells, get_reals, header, open_words, put_ints,
-                                records, reference, round_reals, write_cells)
+from ramzip.core.layout import (FIRST_TRACER, ID, NHEAD, VELOCITY, compare_cells, get_reals, open_words, put_ints,
+                                records, round_reals, write_cells)
 
 
 class OutputWriter:
@@ -41,8 +41,9 @@ class OutputWriter:
         """Everything after the known records of a particle file"""
         self.maps[name][pos:] = words
 
-    def put_cells(self, name, pos, numbl, nvar, ivar, gidx, field, derived=False):
-        write_cells(self.maps[name], pos, field.itemsize // 4, numbl, nvar, ivar, gidx, field)
+    def put_cells(self, name, pos, numbl, nvar, ivar, gidx, field, dtype, derived=False):
+        """dtype: type of the reals in the file"""
+        write_cells(self.maps[name], pos, np.empty(0, dtype), numbl, nvar, ivar, gidx, field)
 
     def put_bytes(self, name, data):
         with open(os.path.join(self.path, name), 'wb') as f:
@@ -53,8 +54,9 @@ class OutputWriter:
 
 
 class OutputChecker:
-    """Has the same methods as OutputWriter, but compares with the original output, after rounding that
-    to the precision of the data. Differences are reported in 'errors'"""
+    """Has the same methods as OutputWriter, but compares with the original output. The output must be restored in
+    the precision of the original. The data are compared after rounding to the precision of the compressed file.
+    Differences are reported in 'errors'"""
 
     def __init__(self, path, meta):
         """meta: the meta data of the compressed file"""
@@ -67,19 +69,19 @@ class OutputChecker:
 
     def create(self, name, kind, nwords, head):
         words = self.maps[name] = open_words(os.path.join(self.path, name))
-        expected, self.start[name] = header(words, kind, self.source_type[kind], self.dtype[kind])
-        self._compare(name, 'header', head, expected)
+        self.start[name] = records(words, NHEAD[kind])[1]
+        self._compare(name, 'header', head, words[:self.start[name]])
         if 4 * nwords != self.sizes[name]:
             self._error(f'{name}: the size would be {4 * nwords}, expected {self.sizes[name]}')
 
     def put_octs(self, name, pos, words):
-        expected = reference(self.maps[name], 'amr', self.source_type['amr'], self.dtype['amr'])
-        self._compare(name, 'octs', words, expected[pos:])
+        """The positions of the octs follow from the octree, and are never rounded"""
+        self._compare(name, 'octs', words, self.maps[name][pos:])
 
     def put_record(self, name, k, pos, data):
-        expected = np.empty_like(data)
+        expected = np.empty(data.size, self.dtype['part'] if data.dtype.kind == 'f' else data.dtype)
         get_reals(self.maps[name], self._find_record(name, k)[0] - 1, expected)
-        self._compare(name, f'record {k + 1}', data.view('i4'), expected.view('i4'))
+        self._compare(name, f'record {k + 1}', data.astype(expected.dtype).view('i4'), expected.view('i4'))
 
     def put_particles(self, name, k, pos, data, dtype, accuracy=None):
         """The first record must be the id, which is used to find the particles in the original.
@@ -115,7 +117,7 @@ class OutputChecker:
         if words.size:
             self._compare(name, 'last records', words, self.maps[name][pos:])
 
-    def put_cells(self, name, pos, numbl, nvar, ivar, gidx, field, derived=False):
+    def put_cells(self, name, pos, numbl, nvar, ivar, gidx, field, dtype, derived=False):
         size = np.dtype(self.source_type['hydro']).itemsize // 4
         bad, diff2, sum2 = compare_cells(self.maps[name], self.start[name], size, numbl, nvar, ivar, gidx, field)
         if derived:                                     # not expected to be equal

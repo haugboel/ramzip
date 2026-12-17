@@ -169,7 +169,7 @@ def check(rows, options):
     for row in rows:
         kind, name = row.what.split(' ', 1)
         if kind == 'part':
-            exact = options['particles'] == 'native' and options['particle_files'] != 'single'
+            exact = options['particles'] == 'native'
             derived = options['particles'] == 'cell' and name != 'mass'
         else:
             exact = options['grid'] == 'native'

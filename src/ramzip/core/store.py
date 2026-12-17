@@ -33,7 +33,7 @@ def store(path, filename, options, pool, log):
 
 class _Store:
     """
-    words[kind], heads[kind]   for each rank the file as 4-byte words, and its header after rounding
+    words[kind], heads[kind]   for each rank the file as 4-byte words, and its header, which is never rounded
     start[kind]                where the header ends in the file
     source_type, dtype[kind]   type of the reals in the file, and after rounding
     """
@@ -57,7 +57,8 @@ class _Store:
                       for kind, source in self.source_type.items()}
         self.heads, self.start = {}, {}
         for kind in self.stems:
-            found = self.each(lambda r: header(self.words[kind][r], kind, self.source_type[kind], self.dtype[kind]))
+            source = self.source_type[kind]
+            found = self.each(lambda r: header(self.words[kind][r], kind, source, source))
             self.heads[kind], self.start[kind] = zip(*found)
         self.out = Writer(filename)
 
@@ -114,7 +115,8 @@ class _Store:
     # ---- parts of the output
 
     def write_checksums(self):
-        """Fills the meta data, except for what is found later"""
+        """Fills the meta data, except for what is found later. Sizes and checksums are those of the files restored in
+        the precision of the original"""
         self.log('checksums')
         no_checksum = {'part'} if self.in_cells else set()
         if self.options['gravity'] == 'potential':
@@ -122,8 +124,9 @@ class _Store:
         sizes, checksums = {}, {}
 
         def summarize(kind, r):
-            name = self.names[kind][r]
-            words = reference(self.words[kind][r], kind, self.source_type[kind], self.dtype[kind])
+            name, words, source = self.names[kind][r], self.words[kind][r], self.source_type[kind]
+            if kind != 'amr':                           # the reals in amr files follow from the octree
+                words = reference(words, kind, source, self.dtype[kind], source)
             sizes[name] = 4 * words.size
             if kind not in no_checksum:
                 checksums[name] = checksum(words)

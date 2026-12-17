@@ -6,8 +6,9 @@ again. Files are written or compared by the classes in output_io.py. The order o
 files of a rank is: levels, then owner ranks, then the linked list.
 
 Real numbers have 4 or 8 bytes. The compressed file describes a "reference" output: the original, after rounding
-the real numbers as requested in the options. Everything that reads from the original does the rounding on the
-way, record by record, so there is never a rounded copy of the output. 'dtype' is the type after rounding.
+the real numbers in the data as requested in the options. The headers keep their precision. Everything that reads
+from the original does the rounding on the way, record by record, so there is never a rounded copy of the output.
+'dtype' is the type after rounding.
 
   gidx   global numbers of all octs in the files of a rank, in file order
   numbl  (nlevel, ncpu) number of octs per level and owner
@@ -106,9 +107,10 @@ def real_type(words, kind):
     return f'f{nbytes}'
 
 
-def header(words, kind, source_type, dtype):
-    """Returns the header records of a file, with reals converted from source_type to dtype, and where they end in it"""
-    rec, end = records(words, NHEAD[kind])
+def header(words, kind, source_type, dtype, nrecord=None):
+    """Returns the header records of a file, with reals converted from source_type to dtype, and where they end in it.
+    nrecord: for the blob of AmrHeader, which has fewer records, but the reals in the same ones"""
+    rec, end = records(words, nrecord or NHEAD[kind])
     parts = []
     for k, (start, n) in enumerate(rec):
         x = words[start:start + n]
@@ -147,15 +149,17 @@ def get_reals(w, pos, out):
 
 
 @njit(nogil=True, cache=True)
-def _round_records(w, pos, out, end, is_real, cells):
-    """Copy all records from w[pos] to out[end], rounding those with is_real[record number]. The pattern starts
-    again at the end of is_real or, in hydro and grav files (cells), after a block without octs"""
+def _round_records(w, pos, out, end, is_real, cells, widen):
+    """Copy all records from w[pos] to out[end], rounding those with is_real[record number], and with widen writing
+    them in double precision again. The pattern starts again at the end of is_real or, in hydro and grav files
+    (cells), after a block without octs"""
     k = 0
     while pos < w.size:
         n = w[pos] // 4
         x = w[pos + 1:pos + 1 + n]
         if is_real[k]:
-            x = round_reals(x.copy().view(np.float64)).view(np.int32)
+            rounded = round_reals(x.copy().view(np.float64))
+            x = rounded.astype(np.float64).view(np.int32) if widen else rounded.view(np.int32)
         out[end] = out[end + x.size + 1] = 4 * x.size
         out[end + 1:end + 1 + x.size] = x
         pos, end, k = pos + n + 2, end + x.size + 2, k + 1
@@ -164,11 +168,13 @@ def _round_records(w, pos, out, end, is_real, cells):
     return end
 
 
-def reference(words, kind, source_type, dtype):
-    """The complete contents of a file after conversion of all reals from source_type to dtype"""
+def reference(words, kind, source_type, dtype, out_type=None):
+    """The complete contents of a file after rounding all reals from source_type to dtype. They are written as
+    out_type: dtype (the default) or source_type. The reals in the header are not rounded, only written as out_type"""
+    out_type = out_type or dtype
     if source_type == dtype:
         return words
-    head, pos = header(words, kind, source_type, dtype)
+    head, pos = header(words, kind, source_type, out_type)
     if kind == 'amr':
         is_real = [0] * 3 + [1] * 3 + [0] * 31
     elif kind == 'part':
@@ -180,7 +186,8 @@ def reference(words, kind, source_type, dtype):
         is_real = [0] * 2 + [1] * 8 * int(head[4])
     out = np.empty(words.size, 'i4')
     out[:head.size] = head
-    end = _round_records(words, pos, out, head.size, np.array(is_real, '?'), kind in ('hydro', 'grav'))
+    cells, widen = kind in ('hydro', 'grav'), out_type != dtype
+    end = _round_records(words, pos, out, head.size, np.array(is_real, '?'), cells, widen)
     return out[:end]
 
 
@@ -230,7 +237,7 @@ class AmrHeader:
         finest = int(np.flatnonzero(self.numbl.any(axis=1))[-1]) + 1
         if self.real == 'f4' and finest > MAX_LEVEL_SINGLE:
             raise RamzipError(f'There are octs on level {finest}. Their positions do not fit in single precision, '
-                              f'which works to level {MAX_LEVEL_SINGLE}. Set grid = native')
+                              f'which works to level {MAX_LEVEL_SINGLE}')
 
     @classmethod
     def from_file(cls, words):
@@ -247,6 +254,10 @@ class AmrHeader:
         if nbytes not in (8, 16):
             raise ValueError(f'Peano-Hilbert keys with {nbytes} bytes')
         return nbytes == 16
+
+    def convert(self, dtype):
+        """The same header with its reals in another precision"""
+        return AmrHeader(header(self.blob, 'amr', self.real, dtype, AMR_RECORDS - 3)[0], self.numbl)
 
     def words(self):
         """Rebuild all header records. Octs are numbered sequentially, so headl and taill follow from numbl"""
@@ -405,9 +416,10 @@ def read_cells(w, pos, size, numbl, nvar, ivar, rank, start, field):
 
 
 @njit(nogil=True, cache=True)
-def write_cells(w, pos, size, numbl, nvar, ivar, gidx, field):
-    """Write variable ivar for all octs in the file. The small headers of each block come with variable 0"""
-    first = 0
+def write_cells(w, pos, real, numbl, nvar, ivar, gidx, field):
+    """Write variable ivar for all octs in the file. The small headers of each block come with variable 0.
+    real: empty array with the type of the reals in the file"""
+    first, size = 0, real.itemsize // 4
     for l in range(numbl.shape[0]):
         for b in range(numbl.shape[1]):
             n = numbl[l, b]
@@ -417,10 +429,12 @@ def write_cells(w, pos, size, numbl, nvar, ivar, gidx, field):
             pos += 6
             if n == 0:
                 continue
-            x = np.empty(n, field.dtype)
+            x = np.empty(n, real.dtype)
             for c in range(8):
                 for i in range(n):
                     x[i] = field[gidx[first + i], c]
+                    if np.isinf(x[i]) and not np.isinf(field[gidx[first + i], c]):
+                        raise OverflowError('A number is too large for single precision')
                 put_ints(w, pos + (c * nvar + ivar) * (size * n + 2), x.view(np.int32))
             first += n
             pos += 8 * nvar * (size * n + 2)

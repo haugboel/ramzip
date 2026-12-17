@@ -10,13 +10,19 @@ from ramzip.core.predict import VALUE
 from ramzip.core.tree import Tree
 
 
+def output_types(meta, precision):
+    """Type of the reals in each kind of restored file. precision: native (as the original), single or double"""
+    return {kind: {'native': t, 'single': 'f4', 'double': 'f8'}[precision] for kind, t in meta['source_type'].items()}
+
+
 def read_amr_header(reader):
-    """AmrHeader of rank 1"""
+    """AmrHeader of rank 1, in the precision of the original"""
     return AmrHeader(reader.array('head.amr', 1, dtype='i4'), reader.array('numbl', 1, dtype='i4'))
 
 
 def read_heads(reader, kind):
-    """Header records of all files of a kind. The others are stored as the difference with that of rank 1"""
+    """Header records of all files of a kind, in the precision of the original. The others are stored as the
+    difference with that of rank 1"""
     heads = [reader.array(f'head.{kind}', r + 1, dtype='i4') for r in range(reader.meta['ncpu'])]
     for x in heads[1:]:
         m = min(x.size, heads[0].size)
@@ -24,10 +30,10 @@ def read_heads(reader, kind):
     return heads
 
 
-def restore(reader, files, pool, particle_type, log):
+def restore(reader, files, pool, precision, log):
     """Rebuild all files of an output. files: an OutputWriter or OutputChecker, see output_io.py.
-    particle_type: type of the reals in the particle files. The other files have that of the compressed file"""
-    output = _Restore(reader, files, pool, particle_type, log)
+    precision: of the restored files, see output_types"""
+    output = _Restore(reader, files, pool, precision, log)
     output.find_octs_of_files()
     output.make_amr_files()
     output.make_cell_files()
@@ -43,9 +49,9 @@ def restore(reader, files, pool, particle_type, log):
     files.close()
 
 
-def restore_particles(reader, files, pool, particle_type):
+def restore_particles(reader, files, pool, precision):
     """Only the particle files. The hydro variables must be restored too, but are not given to 'files'"""
-    output = _Restore(reader, files, pool, particle_type, lambda text: None)
+    output = _Restore(reader, files, pool, precision, lambda text: None)
     output.make_particle_files()
     output.restore_hydro()
     output.restore_other_tracer_variables()
@@ -53,25 +59,31 @@ def restore_particles(reader, files, pool, particle_type):
 
 class _Restore:
     """
+    dtype, types     type of the reals in the compressed file, and in the restored files
+    amr[r], amr_out  AmrHeader in the precision of the original, and in that of the restored files
+    heads[kind][r]   header of the restored hydro, grav and particle files
     gidx[r]          global numbers of the octs in the files of rank r+1
     stored, layout   ParticleLayout in the compressed file, and in the restored files
     position[r]      of the particles
     density[r]       first tracer variable
     """
 
-    def __init__(self, reader, files, pool, particle_type, log):
+    def __init__(self, reader, files, pool, precision, log):
         self.reader, self.files, self.pool, self.log = reader, files, pool, log
-        self.particle_type = particle_type
         self.meta, self.dtype, self.stems = reader.meta, reader.meta['dtype'], reader.meta['stems']
+        self.types = output_types(self.meta, precision)
         self.ranks = range(self.meta['ncpu'])
         self.has_particles = 'part' in self.stems
         self.in_cells = self.has_particles and self.meta['options']['particles'] == 'cell'
         self.gidx = None                                # not needed for particles only
 
         log('octree')
-        self.heads = {kind: read_heads(reader, kind) for kind in self.stems}
-        amr = self.amr = [AmrHeader(self.heads['amr'][r], reader.array('numbl', r + 1, dtype='i4'))
-                          for r in self.ranks]
+        source = self.meta['source_type']
+        self.heads = {kind: [header(h, kind, source[kind], self.types[kind])[0] for h in read_heads(reader, kind)]
+                      for kind in self.stems if kind != 'amr'}
+        amr = self.amr = [AmrHeader(h, reader.array('numbl', r + 1, dtype='i4'))
+                          for r, h in enumerate(read_heads(reader, 'amr'))]
+        self.amr_out = [a.convert(self.types['amr']) for a in amr]      # stops if the positions do not fit
         self.nlevel = amr[0].nlevel
         counts = np.stack([a.numbl[:, r] for r, a in enumerate(amr)], axis=1)
 
@@ -132,12 +144,12 @@ class _Restore:
             return x
 
         def build(r):
-            amr, gidx = self.amr[r], self.gidx[r]
+            amr, gidx = self.amr_out[r], self.gidx[r]
             head = amr.words()
             words = np.empty(amr.file_words() - head.size, 'i4')
             end = build_amr_octs(words, 0, amr.numbl, amr.ngridmax, gidx, np.argsort(gidx), tree.key, tree.father,
                                  tree.son, tree.nbor, values_in_file('cpu_map', cpu_map, r),
-                                 values_in_file('flag1', flag1, r), np.empty(0, self.dtype['amr']))
+                                 values_in_file('flag1', flag1, r), np.empty(0, self.types['amr']))
             assert end == words.size
             self.files.create(self.name('amr', r), 'amr', head.size + words.size, head)
             self.files.put_octs(self.name('amr', r), head.size, words)
@@ -149,7 +161,7 @@ class _Restore:
         """The hydro and grav files, with only the header"""
         def create(kind, r):
             head = self.heads[kind][r]
-            words = cell_file_words(head.size, self.amr[r].numbl, int(head[4]), self.dtype[kind])
+            words = cell_file_words(head.size, self.amr[r].numbl, int(head[4]), self.types[kind])
             self.files.create(self.name(kind, r), kind, words, head)
         for kind in ('hydro', 'grav'):
             if kind in self.stems:
@@ -175,9 +187,9 @@ class _Restore:
         if self.gidx is None:
             return
         self.log(f'{step.kind} variable {step.ivar + 1}')
-        heads, field = self.heads[step.kind], self.fields.slot[step.slot]
+        heads, field, dtype = self.heads[step.kind], self.fields.slot[step.slot], self.types[step.kind]
         self.each(lambda r: self.files.put_cells(self.name(step.kind, r), heads[r].size, self.amr[r].numbl,
-                                                 int(heads[r][4]), step.ivar, self.gidx[r], field, derived))
+                                                 int(heads[r][4]), step.ivar, self.gidx[r], field, dtype, derived))
 
     def restore_hydro(self):
         """All hydro variables, and the tracer variables that follow from them"""
@@ -219,19 +231,17 @@ class _Restore:
     def make_particle_files(self):
         """Everything except the tracer variables"""
         self.log('particle files')
-        stored_type = self.dtype['part']
-        self.stored = [ParticleLayout(h, stored_type) for h in self.heads['part']]
-        self.part_heads = [header(h, 'part', stored_type, self.particle_type)[0] for h in self.heads['part']]
-        self.layout = [ParticleLayout(h, self.particle_type) for h in self.part_heads]
+        self.stored = [ParticleLayout(h, self.dtype['part']) for h in self.heads['part']]
+        self.layout = [ParticleLayout(h, self.types['part']) for h in self.heads['part']]
         self.position = self.each(self.make_file_in_cells if self.in_cells else self.make_file_with_records)
         self.density = [None] * len(self.ranks)
 
     def make_file_with_records(self, r):
         name, end = self.name('part', r), self.layout[r].position[-1]
         tail = self.reader.array('part.tail', r + 1, dtype='i4')
-        if tail.size and self.particle_type != self.dtype['part']:
+        if tail.size and self.types['part'] != self.meta['source_type']['part']:
             raise NotImplementedError('Converting particle files with stars or RAMSES sink particles')
-        self.files.create(name, 'part', end + tail.size, self.part_heads[r])
+        self.files.create(name, 'part', end + tail.size, self.heads['part'][r])
         self.files.put_tail(name, end, tail)
         data = [self.reader.array('part', r + 1, k, self.stored[r].dtype(k)) for k in range(FIRST_TRACER)]
         for k in range(FIRST_TRACER):
@@ -240,7 +250,7 @@ class _Restore:
 
     def make_file_in_cells(self, r):
         layout = self.layout[r]
-        self.files.create(self.name('part', r), 'part', layout.position[-1], self.part_heads[r])
+        self.files.create(self.name('part', r), 'part', layout.position[-1], self.heads['part'][r])
         for k in (ID, LEVEL):                           # OutputChecker needs the id first
             self.put_particles(r, k, self.reader.array('part', r + 1, k, 'i4'))
         self.put_particles(r, MASS, self.reader.array('part', r + 1, MASS, 'f4').astype('f8'))

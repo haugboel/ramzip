@@ -105,6 +105,10 @@ With `-lossy`:
   when they are restored, and the particles of a rank are restored in a
   different order.
 
+The headers, with for example the time, keep their full precision. By default
+ramunzip restores the files in the precision of the original output; choose
+another with `ramunzip -single` or `ramunzip -double`.
+
 RAMSES can still continue a run from the restored files. To keep every bit of
 some outputs in a full run, add `-lossless-every 10` or
 `-lossless-outputs 57,436`.

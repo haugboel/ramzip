@@ -63,6 +63,10 @@ OPTIONS = [
            'with run and lossy: outputs with these numbers are lossless, e.g. 57,436'),
     Option('keep_last', 'zip', None, switch,
            'with run and remove_source_files: keep the last output. Default: yes if it is less than 24 hours old'),
+    Option('single', 'unzip', None, switch,
+           'restore all files in single precision. Default: the precision of the original output'),
+    Option('double', 'unzip', None, switch,
+           'restore all files in double precision. Default: the precision of the original output'),
     Option('headers', 'unzip', None, switch,
            'only the small files that do not belong to a rank: info, header, stars'),
     Option('remove_source_files', 'zip unzip', None, switch,
@@ -83,8 +87,6 @@ OPTIONS = [
     Option('zstd_level', 'zip', 'compress', integer(1, 22), 'effort of the compression'),
     Option('validate', 'zip', 'compress', switch, 'uncompress to files, and compare these with the original'),
     Option('validate_folder', 'zip', 'compress', text, 'where to uncompress for validate. /dev/shm is in memory'),
-    Option('particle_files', 'zip unzip', 'uncompress', choice('native', 'double', 'single'),
-           'precision of the restored particle files. With ramzip: only for validate'),
 ]
 IN_FILE = {(o.section, o.name): o for o in OPTIONS if o.section}
 LOSSLESS = {'grid': 'native', 'gravity': 'full', 'particles': 'native'}

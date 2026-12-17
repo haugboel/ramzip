@@ -25,6 +25,7 @@ UNZIP_TEXT = """Restore a RAMSES output from a ramzip'ed file.
 
   ramunzip output_00168.ramz                to output_00168 in the current folder
   ramunzip output_00168.ramz /scratch/test  to another folder, which gets the files
+  ramunzip -single output_00168.ramz        all files in single precision, instead of that of the original
   ramunzip -info output_00168.ramz          only describe the ramzip'ed file"""
 
 

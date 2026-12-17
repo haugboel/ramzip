@@ -84,7 +84,7 @@ def describe(filename):
     size = os.path.getsize(filename)
     return Description(
         file=filename, number=int(re.search(r'_(\d{5})', stems['amr'])[1]),
-        time=float(run.get('time', head.time)), ranks=ncpu,         # the info file has it in double precision
+        time=head.time, ranks=ncpu,
         levelmin=int(run['levelmin']) if 'levelmin' in run else None, levelmax=head.nlevel,
         finest_level=max(level for name, _, level in reader.blocks if name == 'cpu_map'),
         npart=sum(p.npart for p in particles), ntracer=particles[0].ntracer if particles else 0,

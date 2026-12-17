@@ -46,12 +46,12 @@ def read_particles(filename, icpu=1):
     meta = reader.meta
     if 'part' not in meta['stems']:
         raise FileNotFoundError(f'There are no particles in {filename}')
-    heads = [header(h, 'part', meta['dtype']['part'], 'f8')[0] for h in read_heads(reader, 'part')]
+    heads = [header(h, 'part', meta['source_type']['part'], 'f8')[0] for h in read_heads(reader, 'part')]
     layout = [ParticleLayout(h, 'f8') for h in heads]
     npart = np.array([p.npart for p in layout])
     particles = ParticleCollector(npart, layout[0].ntracer)
     with ThreadPoolExecutor(THREADS) as pool:
-        restore_particles(reader, particles, pool, 'f8')
+        restore_particles(reader, particles, pool, 'double')
     result, skip = particles.data, int(npart[:icpu - 1].sum())
     if skip:
         result = {k: v[skip:] if isinstance(v, np.ndarray) else v for k, v in result.items()}

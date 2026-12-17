@@ -85,8 +85,6 @@ OPTIONS = [
            'store the cell and an offset in it, or all records'),
     Option('offset_bits', 'zip', 'compress', choice('16', '24'), 'bits of the offset for particles = cell'),
     Option('zstd_level', 'zip', 'compress', integer(1, 22), 'effort of the compression'),
-    Option('validate', 'zip', 'compress', switch, 'uncompress to files, and compare these with the original'),
-    Option('validate_folder', 'zip', 'compress', text, 'where to uncompress for validate. /dev/shm is in memory'),
 ]
 IN_FILE = {(o.section, o.name): o for o in OPTIONS if o.section}
 LOSSLESS = {'grid': 'native', 'gravity': 'full', 'particles': 'native'}

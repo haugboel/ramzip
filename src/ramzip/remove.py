@@ -1,6 +1,6 @@
 """Remove the files of an output after it was compressed. All rules for -remove-source-files are here.
 
-  1. Only after the compressed file passed all tests, has its final name, and is on disk. Option validate must be on.
+  1. Only after the compressed file passed all tests, has its final name, and is on disk.
   2. Only files that are stored in the compressed file. All others are kept, for example those of too high ranks.
   3. Only if no file changed since just before it was compressed.
   4. Then the folder, if it is empty.
@@ -16,12 +16,6 @@ import time
 from ramzip.core.errors import RamzipError
 
 RECENT = 24 * 3600                                                  # seconds
-
-
-def check_options(options):
-    """Rule 1"""
-    if options['remove_source_files'] and not options['validate']:
-        raise RamzipError('remove_source_files needs the test with validate = yes')
 
 
 def _state(filename):

@@ -5,7 +5,6 @@ import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from ramzip import remove
 from ramzip.compress import zip_output
 from ramzip.core.errors import RamzipError
 from ramzip.describe import describe
@@ -57,7 +56,6 @@ Returns the name of the compressed file, or of the folder for a full run."""
             raise RamzipError(f'{name} is only for a full run')
     if options['keep_last'] is not None and not options['remove_source_files']:
         raise RamzipError('keep_last is only for remove_source_files')
-    remove.check_options(options)
     source, log = os.path.expanduser(source), _progress(options['quiet'])
     target = target and os.path.expanduser(target)
     with ThreadPoolExecutor(options['threads']) as pool:

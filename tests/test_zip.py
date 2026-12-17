@@ -48,13 +48,20 @@ def test_lossy_with_tiny_numbers(output):
     rz.zip(output, lossy=True)
 
 
+def test_differences_in_log(output):
+    """Lossy: the grid variables differ from the original by at most the rounding to single precision"""
+    rz.zip(output, lossy=True)
+    rows = [line.split() for line in open('ramzip.log') if line.startswith(('hydro ', 'grav '))]
+    assert len(rows) == 15 and all(0 < float(row[-2]) <= 2.0**-24 for row in rows)
+
+
 def test_existing_file(output):
-    rz.zip(output, lossy=True, validate=False)
+    rz.zip(output, lossy=True)
     before = os.stat('output_00208.ramz')
     with pytest.raises(rz.RamzipError, match='exists already'):
         rz.zip(output)
     assert os.stat('output_00208.ramz').st_ino == before.st_ino
-    rz.zip(output, force=True, validate=False)
+    rz.zip(output, force=True)
     assert rz.info('output_00208.ramz')['lossless']
 
 
@@ -84,7 +91,7 @@ def test_truncated_file(compressed, tmp_path):
 
 
 def test_other_format_version(output, monkeypatch):
-    rz.zip(output, validate=False)
+    rz.zip(output)
     monkeypatch.setattr(container, 'FORMAT', container.FORMAT + 1)
     for function in (rz.info, rz.unzip, rz.cell, rz.cube):
         with pytest.raises(rz.RamzipError, match='format version'):
@@ -94,7 +101,7 @@ def test_other_format_version(output, monkeypatch):
 def test_wrong_options(output, tmp_path):
     for wrong in (dict(lossless=True, grid='single'), dict(lossless=True, lossy=True), dict(grid='f4'),
                   dict(threads=0), dict(lossless_every=10),
-                  dict(keep_last=True), dict(validate_folder='/does/not/exist')):
+                  dict(keep_last=True), dict(zstd_level=30)):
         with pytest.raises(rz.RamzipError):
             rz.zip(output, **wrong)
     with pytest.raises(TypeError):
@@ -127,8 +134,8 @@ def test_command_has_the_options_of_the_function(command):
 def test_spelling_of_options():
     def parse(text):
         return vars(commands.make_parser('zip').parse_intermixed_args(text.split()))
-    first = parse('-lossless -validate-folder /tmp -no-keep-last -f a b')
-    assert first == parse('a --lossless --validate_folder /tmp b -no_keep_last --force')
+    first = parse('-lossless -zstd-level 3 -no-keep-last -f a b')
+    assert first == parse('a --lossless --zstd_level 3 b -no_keep_last --force')
     assert first['keep_last'] == 'no' and first['source'] == 'a' and first['target'] == 'b'
 
 

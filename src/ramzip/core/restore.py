@@ -198,7 +198,7 @@ class _Restore:
             for l in reversed(range(self.nlevel)):      # refined cells are predicted from the next level
                 self.read_level(step, l)
             self.put_variable(step)
-            if self.in_cells and step.rule == 'velocity':
+            if self.in_cells and step.rule == 'velocity' and self.layout[0].ntracer:
                 self.each(lambda r: self.put_particles(r, VELOCITY + step.dim, self.at_particles(
                     r, VALUE, step.slot, step.slot), 'derived'))
             if self.has_particles and step.tracer:
@@ -253,7 +253,10 @@ class _Restore:
         self.files.create(self.name('part', r), 'part', layout.position[-1], self.heads['part'][r])
         for k in (ID, LEVEL):                           # OutputChecker needs the id first
             self.put_particles(r, k, self.reader.array('part', r + 1, k, 'i4'))
-        self.put_particles(r, MASS, self.reader.array('part', r + 1, MASS, 'f4').astype('f8'))
+        # The velocity of tracers is interpolated from the grid, see restore_hydro
+        stored = [MASS] + ([] if layout.ntracer else [VELOCITY, VELOCITY + 1, VELOCITY + 2])
+        for k in stored:
+            self.put_particles(r, k, self.reader.array('part', r + 1, k, 'f4').astype('f8'))
         position, cell_size = tracers.decode_positions(self.reader, self.tree, r, self.amr[r].boxlen, layout.npart,
                                                        int(self.meta['options']['offset_bits']))
         for k in range(3):

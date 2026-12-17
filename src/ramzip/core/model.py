@@ -18,8 +18,8 @@ Blocks (name, rank, level). All integers are stored as 4 bytes, except key.
   part             record 'level' of the particle file, counted from 0 after the header
   part.tail        everything after the known particle records
   part.count, part.offset (level = direction)
-                   only for particles = cell, see tracers.py. Then 'part' has the records id, level and mass, and
-                   tracer variables that do not follow from the grid
+                   only for particles = cell, see tracers.py. Then 'part' has the records id, level and mass, the
+                   velocity if there are no tracer variables, and tracer variables that do not follow from the grid
   other            file number 'rank' that does not belong to a rank
 """
 from collections import namedtuple
@@ -29,6 +29,8 @@ import numpy as np
 from ramzip.core import predict
 
 KEYS = ('key', 'key.high')
+MHD = 11            # Outputs with this many hydro variables or more are MHD. Pure hydro with 6 passive scalars would
+                    # look the same; newer RAMSES versions write a hydro descriptor that tells, once we support it
 
 # How a variable is predicted.
 # kind: hydro or grav. ivar: number in the file. slot: array that holds it, see Fields. rule: see Fields.predict.
@@ -39,18 +41,21 @@ Tracer = namedtuple('Tracer', 'ivar what a b')
 
 
 def hydro_steps(nvar):
-    """Order of the variables. Only three are held in memory at a time: rho and the slots a and b"""
-    if nvar < 11:
-        raise NotImplementedError('Expected an MHD output with at least 11 hydro variables')
+    """Order of the variables. Only three are held in memory at a time: rho and the slots a and b.
+    MHD files have density, velocity, B on the left and right faces, pressure and passive scalars. The tracer
+    variables are density, momentum, energy, B in the cell and the scalars. Pure hydro has no B"""
+    mhd = nvar >= MHD
+    first_scalar = MHD if mhd else 5
     steps = [Step('hydro', 0, 'rho', 'sons', 0, Tracer(0, predict.VALUE, 'rho', 'rho'))]
     for d in range(3):
         steps.append(Step('hydro', 1 + d, 'a', 'velocity', d, Tracer(1 + d, predict.PRODUCT, 'a', 'rho')))
-    for d in range(3):
+    for d in range(3 if mhd else 0):
         steps.append(Step('hydro', 4 + d, 'a', 'left', d, None))
         steps.append(Step('hydro', 7 + d, 'b', 'right', d, Tracer(5 + d, predict.MEAN, 'a', 'b')))
-    steps.append(Step('hydro', 10, 'a', 'pressure', 0, None))
-    for s in range(nvar - 11):
-        steps.append(Step('hydro', 11 + s, 'a', 'sons', 0, Tracer(8 + s, predict.VALUE, 'a', 'a')))
+    steps.append(Step('hydro', first_scalar - 1, 'a', 'pressure', 0, None))
+    for s in range(nvar - first_scalar):
+        tracer = (8 if mhd else 5) + s                  # after the energy, and B in MHD
+        steps.append(Step('hydro', first_scalar + s, 'a', 'sons', 0, Tracer(tracer, predict.VALUE, 'a', 'a')))
     return steps
 
 

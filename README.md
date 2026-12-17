@@ -1,20 +1,21 @@
 ramzip
 ======
 
-Compressed storage of data from the adaptive mesh refinement code
+Tool to compress storage of data from the adaptive mesh refinement code
 RAMSES (https://github.com/ramses-organisation/ramses).
 
-Current tool is adapted for the specific output format used in the Copenhagen
+Current tool is created for the output format used in the Copenhagen
 version of RAMSES, but can easily be adapted for other versions on request.
 
 `ramzip` stores a complete output in one file that is typically 3 times
-smaller, or 5 to 10 times with `-lossy`. `ramunzip` restores the original
-files, either bitwise identical or with reduced precision when using lossy
-compression. Cells, cubes and particles can also be read directly from the
-ramzip'ed file in Python, and only the parts that are needed are read.
+smaller when written lossless, or 5 to 10 times with `-lossy`. `ramunzip`
+restores the original files, either bitwise identical or with reduced
+precision when using lossy compression. Cells, cubes and particles can also
+be read directly from the ramzip'ed file in Python, and only the parts that
+are needed are read.
 
-The size of one output from a starformation run with tracer particles, on
-72 ranks and with levels 8 to 14, made by RAMSES in double precision:
+Example: The size of one output from a starformation run with tracer particles,
+on 72 ranks and with levels 8 to 14, made by RAMSES in double precision:
 
     original files              12416 MB
     ramzip                       3630 MB     3.4 times smaller, lossless
@@ -54,7 +55,7 @@ Restore the folder output_00168:
 
     ramunzip output_00168.ramz
 
-Only describe the ramzip'ed file and the run:
+Information about the ramzip'ed file and the run:
 
     ramunzip -info output_00168.ramz
 
@@ -72,7 +73,8 @@ options file. To change them, make a copy, edit it, and use that:
 Use in Python
 -------------
 
-The functions `zip` and `unzip` have the same options as the commands:
+The functions `zip` and `unzip` have the same options as the commands.
+The following compresses an output and then decompress it to the folder 'restored' 
 
     import ramzip as rz
 
@@ -99,56 +101,99 @@ Lossy compression
 
 With `-lossy`:
 
-- The grid is stored in single precision.
-- Tracer particles are stored as the cell they are in, and a 24-bit offset
-  inside it. Their velocity and hydro variables are interpolated from the grid
-  when they are restored, and the particles of a rank are restored in a
-  different order.
+- Grid variables are stored in single precision.
+- Particles are stored with a reference to their cell, and a 24-bit offset
+  inside it. If particles are tracers, their velocity and hydro variables
+  are interpolated from the grid when they are restored. Other particles,
+  such as dark matter, have their velocity stored in single precision. The
+  order of the particles in a rank is not conserved on restoring.
 
-The headers, with for example the time, keep their full precision. By default
-ramunzip restores the files in the precision of the original output; choose
-another with `ramunzip -single` or `ramunzip -double`.
+Headers and counters, with for example the time, keep their full precision.
+By default ramunzip restores the files in the precision of the original
+output; choose different precision with `ramunzip -single` or `ramunzip -double`.
 
-RAMSES can still continue a run from the restored files. To keep every bit of
-some outputs in a full run, add `-lossless-every 10` or
-`-lossless-outputs 57,436`.
+RAMSES can still continue a run from the restored files.
+
+When ramzip'ing a full run, the tool supports keeping every bit of
+select by adding `-lossless-every` and `-lossless-outputs`.
+
+Example: a strategy to compact a run starting at output 57 and ending at
+output 436 could be to have lossless start and final outputs and every 10th
+output in lossless too. This could be accomplished with
+
+ramzip -run -lossy -lossless-every 10 -lossless-outputs 57,436 data data_ramz
+
+
+Other useful options
+--------------------
+
+Store only the gravitational potential, and recompute the acceleration from
+it when restoring. The acceleration is from one time step before the potential,
+and on recomputation then not exact, with an rms error of about 1e-3. This saves
+three grid variables or 10% to 15% of the ramzip'ed file size.
+
+    ramzip -lossy -gravity potential output_00168
+
+Keep all particle records, in their original order, in single precision.
+This is useful for particles that need their exact order, or when the grid
+should be lossy but the particles not (then use `-particles native`):
+
+    ramzip -lossy -particles single output_00168
+
+Store particle positions with 16-bit instead of 24-bit offsets in their
+cell. The largest error is then 2^-17 instead of 2^-25 of a cell:
+
+    ramzip -lossy -offset-bits 16 output_00168
+
+Compress harder (slower) with `-zstd-level 9`, from 1 (fast) to 22.
+
+Set the number of threads with `-threads 64`.
+
+An example of extreme lossy compression for 9 out of 10 files would be
+
+ramzip -run -lossy -offset-bits 16 -lossless-every 10 -lossless-outputs 57,436 data data_ramz
+
+which can give compression factors above 10x.
+
+Run `ramzip -h` for a full list of command line options. Every option in
+the options file can also be given on the command line; the file holds the
+default values. To change these, write a copy, edit it, and use it with
+`-o`:
+
+    ramzip -write-options my_options.ini
+    ramzip -o my_options.ini output_00168
 
 
 Tests of every file
 -------------------
 
-A ramzip'ed file is only given its final name after passing two validation tests
+A ramzip'ed file is only given its final name after it has been restored in
+memory, with the same code as ramunzip, and every restored number has been
+compared with the original. With `-lossy` the grid is compared after rounding
+the original, and each tracer particle must be in the same cell.
 
-1. It is restored in memory and compared with every byte of the original,
-   after rounding if `-lossy` is used.
-2. It is decompressed to files, and these are compared with the original. This
-   is done in /dev/shm, which needs room for a complete output. Choose
-   another folder with `-validate-folder`, or skip this test with
-   `-no-validate`.
-
-The differences in each variable are written to ramzip.log, next to the
-ramzip'ed file.
+Statistical differences in each variable are written to ramzip.log, next to the
+ramzip'ed file. When running ramunzip it checks the restored files again, with
+a checksum of each file and reports on bit-rot or file corruption.
 
 
 Removing the original
 ---------------------
 
-With `-remove-source-files` the files of an output are removed after both
-tests. With `-lossy` the original can then NOT be restored bitwise identical.
+With `-remove-source-files` the files of an output are removed after this
+test. With `-lossy` the original can then NOT be restored bitwise identical.
 
 Files that are not stored in the ramzip'ed file are kept. In a full run the
 last output is kept if it is less than 24 hours old, or always with
 `-keep-last`.
 
 
-Known Limits
-------------
+Limitations
+-----------
 
-- MHD, three dimensions, a periodic box with one root cell, Hilbert ordering,
-  and at most 43 levels.
-- No star or sink particles in the particle files. Sinks in stars_output.dat
-  are fine.
-- Not tested on runs made in single precision.
+- Supports three dimensions, a periodic box with one root cell, Hilbert ordering.
+- No star or sink particles in the particle files. Copenhagen sink particles
+  in stars_output.dat are supported.
 
 
 Author, citation and licence
@@ -173,7 +218,7 @@ purpose. Use it at your own risk. This is in addition to what is written
 in the license.
 
 IMPORTANT: Before deleting your original RAMSES outputs, ALWAYS verify
-that the compressed files decompress correctly and reproduce the original
+that the compressed files restores correctly and reproduce the original
 data exactly (or approximately with lossy compression), and that you can restart
 your runs if needed. The authors are not responsible for data loss.
 

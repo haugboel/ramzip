@@ -1,26 +1,22 @@
 """Compress a RAMSES output into one ramzip'ed file.
 
-Before the file gets its final name it is tested twice:
-  - The result is restored in memory and compared with every byte of the original. If the options ask for single
-    precision, the data are compared with the original after rounding. For particles = cell each position is checked.
-  - With option validate it is also uncompressed to files, e.g. in /dev/shm, and these are compared with the original
-    to measure the difference in each variable. See validate.py.
-The results are added to ramzip.log in the folder of the compressed file. The original is never changed. It is only
-removed if that is asked for, see remove.py.
+Before the file gets its final name it is tested: it is restored in memory with the same code as ramunzip, and every
+restored number is compared with the original as soon as it is decoded, see OutputChecker in output_io.py. If the
+options ask for single precision, the data are compared with the original after rounding. For particles = cell each
+position is checked. The difference with the original in each variable is added to ramzip.log in the folder of the
+compressed file. The original is never changed. It is only removed if that is asked for, see remove.py.
 """
 import os
-import tempfile
 import time
 from collections import namedtuple
 
-from ramzip import validate
+from ramzip.core import differences
 from ramzip.core.container import Reader
 from ramzip.core.errors import RamzipError
-from ramzip.core.restore import restore
 from ramzip.core.output_io import OutputChecker
+from ramzip.core.restore import read_amr_header, restore
 from ramzip.core.store import store
 from ramzip.remove import Source
-from ramzip.uncompress import uncompress
 
 LOG = 'ramzip.log'
 Result = namedtuple('Result', 'original size lines')                # sizes in bytes, and the report
@@ -41,35 +37,16 @@ def _size_table(out):
 def _verify(output, filename, out, options, pool, log):
     """Restore the compressed file in memory, and compare. Returns (lines for the log file, list of errors)"""
     log('verifying: restoring the compressed file in memory and comparing with the original')
-    meta = out.meta
+    meta, reader = out.meta, Reader(filename)
     original = OutputChecker(output, meta)
-    restore(Reader(filename), original, pool, 'native', lambda text: None)
+    restore(reader, original, pool, 'native', lambda text: None)
     rounded = ' after rounding' if meta['source_type'] != meta['dtype'] else ''
-    lines = [f'verified in memory: everything stored is identical to the original{rounded}']
+    lines = [f'verified: everything stored is identical to the original{rounded}']
     if options['particles'] == 'cell' and 'part' in meta['stems']:
-        lines.append(f'verified in memory: the same particles in the same cells, positions differ by at most '
+        lines.append(f'verified: the same particles in the same cells, positions differ by at most '
                      f'2^-{int(options["offset_bits"]) + 1} cells')
-    if not options['validate']:
-        lines += [f'{what} derived: rms difference / rms = {(diff2 / max(sum2, 1e-300))**0.5:.2e}'
-                  for what, (diff2, sum2) in sorted(original.derived.items())]
-    return lines, original.errors
-
-
-def _validate(output, filename, options, pool, log):
-    """Uncompress to a temporary folder and compare the files with the original. Returns the same as _verify"""
-    folder = options['validate_folder']
-    if not os.path.isdir(folder):
-        raise RamzipError(f'validate_folder {folder} does not exist')
-    with tempfile.TemporaryDirectory(dir=folder, prefix='ramzip_') as tmp:
-        log(f'validating: uncompressing to {tmp}')
-        try:
-            uncompress(filename, tmp, 'native', pool, lambda text: None)
-        except RamzipError as error:
-            raise RamzipError(f'validation: {error}. Another folder: -validate-folder. Without: -no-validate') from None
-        log('validating: comparing the files with the original')
-        rows, errors, nfile, same = validate.compare(output, tmp, pool)
-    lines = [f'validated in {folder}: {same} of {nfile} files are bitwise identical'] + validate.table(rows)
-    return lines, errors + validate.check(rows, options)
+    rows = differences.rows(original.sums, read_amr_header(reader).boxlen)
+    return lines + differences.table(rows), original.errors
 
 
 def compress_output(output, filename, options, pool, log, remove=False):
@@ -81,9 +58,6 @@ def compress_output(output, filename, options, pool, log, remove=False):
     try:
         out = store(output, filename, options, pool, log)
         lines, errors = _verify(output, temporary, out, options, pool, log)
-        if options['validate'] and not errors:
-            found, errors = _validate(output, temporary, options, pool, log)
-            lines += found
         if errors:
             errors = errors[:20] + [f'{len(errors)} differences. The result is left in {temporary}']
             raise RamzipError('\n'.join(errors))

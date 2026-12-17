@@ -8,8 +8,8 @@ import sys
 import pytest
 
 import ramzip as rz
-from ramzip import compress, remove, uncompress
-from ramzip.core import container
+from ramzip import remove
+from ramzip.core import container, output_io
 
 
 def files(folder):
@@ -26,12 +26,6 @@ def test_leftover_files_are_kept(output):
     rz.zip(output, remove_source_files=True)
     assert files(output) == ['amr_00208.out00007']
     assert 'kept 1 files' in open('ramzip.log').read()
-
-
-def test_needs_validation(output):
-    with pytest.raises(rz.RamzipError, match='validate'):
-        rz.zip(output, remove_source_files=True, validate=False)
-    assert len(files(output)) == 5
 
 
 def test_existing_compressed_file(output):
@@ -66,36 +60,27 @@ def test_source_changes(output, monkeypatch):
     assert len(files(output)) == 5
 
 
-def test_failed_validation(output, monkeypatch):
-    monkeypatch.setattr(compress.validate, 'check', lambda rows, options: ['a difference'])
-    with pytest.raises(rz.RamzipError, match='a difference'):
+def test_failed_verification(output, monkeypatch):
+    monkeypatch.setattr(output_io, 'compare_cells', lambda *arguments: (0, 1))
+    with pytest.raises(rz.RamzipError, match='1 differences'):
         rz.zip(output, remove_source_files=True)
     assert len(files(output)) == 5 and not os.path.exists('output_00208.ramz')
 
 
-def test_no_space(output, monkeypatch):
-    usage = shutil.disk_usage('.')
-    monkeypatch.setattr(uncompress.shutil, 'disk_usage', lambda path: usage._replace(free=1000))
-    with pytest.raises(rz.RamzipError, match='Not enough space.*-validate-folder'):
-        rz.zip(output, remove_source_files=True)
-    assert len(files(output)) == 5 and files('.') == ['output_00208', 'ramzip.log']
-
-
 @pytest.mark.parametrize('number', [signal.SIGTERM, signal.SIGINT, signal.SIGKILL])
-def test_interrupted(output, tmp_path, number):
-    (tmp_path / 'validate').mkdir()
+def test_interrupted(output, number):
     program = f'import sys; sys.path[:0] = {sys.path!r}; from ramzip.commands import ramzip; ramzip()'
-    process = subprocess.Popen([sys.executable, '-c', program, '-remove-source-files', '-validate-folder', 'validate',
-                                output], stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([sys.executable, '-c', program, '-remove-source-files', output],
+                               stdout=subprocess.PIPE, text=True)
     for line in process.stdout:
-        if 'uncompressing to' in line:
+        if 'verifying' in line:
             process.send_signal(number)
             break
     process.communicate()
     assert process.returncode != 0
     assert len(files(output)) == 5 and not os.path.exists('output_00208.ramz')
     if number != signal.SIGKILL:
-        assert files('validate') == [] and not os.path.exists('output_00208.ramz.incomplete')
+        assert not os.path.exists('output_00208.ramz.incomplete')
     rz.zip(output, remove_source_files=True)
     assert not os.path.exists(output)
 

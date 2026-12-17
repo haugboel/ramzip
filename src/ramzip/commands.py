@@ -41,7 +41,7 @@ class HelpFormatter(argparse.RawDescriptionHelpFormatter):
 
 
 def spellings(name):
-    """-validate-folder, -validate_folder, --validate-folder, --validate_folder"""
+    """-zstd-level, -zstd_level, --zstd-level, --zstd_level"""
     return list(dict.fromkeys(dash + text for dash in ('-', '--') for text in (name.replace('_', '-'), name)))
 
 

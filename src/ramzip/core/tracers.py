@@ -1,4 +1,4 @@
-"""Tracer particles stored relative to the octree (option particles = cell).
+"""Particles stored relative to the octree (option particles = cell).
 
 The particles of a rank are sorted by leaf cell, and by id inside a cell. Only the number of particles in each leaf
 cell is stored, so the cell, level and rank of a particle follow from the octree. The position inside the cell is
@@ -9,7 +9,8 @@ stored in three unsigned integers with offset_bits = b bits:
 This puts the particle in the middle of its interval. The error is at most 2^-(b+1) of the cell, and a particle never
 leaves its cell, or the half of the cell it is in, which decides between which cells RAMSES interpolates.
 
-Velocity and hydro variables are not stored, but interpolated from the grid like RAMSES does for tracers.
+For tracer particles the velocity and hydro variables are not stored, but interpolated from the grid like RAMSES
+does. Other particles, e.g. dark matter, have no tracer variables, and their velocity is stored in single precision.
 The mass is stored in single precision. The order of the particles in the original file is lost.
 """
 import numpy as np
@@ -17,7 +18,7 @@ from numba import njit
 
 from ramzip.core import codec
 from ramzip.core.errors import RamzipError
-from ramzip.core.layout import ID, LEVEL, MASS
+from ramzip.core.layout import ID, LEVEL, MASS, VELOCITY
 from ramzip.core.predict import find_leaf
 from ramzip.core.tree import coordinate
 
@@ -84,14 +85,15 @@ def _offset_type(bits):
     return 'u2' if bits == 16 else 'u4'
 
 
-def check(layout, tails):
-    """Only files with nothing but tracers can be stored in this way"""
-    if any(p.ntracer == 0 for p in layout) or any(t.size for t in tails):
-        raise RamzipError('particles = cell is only for tracer particles. Use particles = native or single')
+def check(tails):
+    """Files with star or sink records after the known ones can not be stored in this way"""
+    if any(t.size for t in tails):
+        raise RamzipError('particles = cell is not possible with star or sink particles. Use particles = native')
 
 
-def encode(tree, r, boxlen, npart, record, bits, zlevel):
-    """record(k) returns record k of the particle file. Returns (list of (name, level, data), order of the particles)"""
+def encode(tree, r, boxlen, npart, record, bits, zlevel, velocity):
+    """record(k) returns record k of the particle file. velocity: store it, since there are no tracer variables.
+    Returns (list of (name, level, data), order of the particles)"""
     first = _owned(tree, r)
     leaf, offset = np.empty(npart, 'i8'), np.empty((3, npart), _offset_type(bits))
     position = np.stack([record(k).astype('f8') for k in range(3)])
@@ -107,7 +109,8 @@ def encode(tree, r, boxlen, npart, record, bits, zlevel):
     blocks = [('part.count', 0, count)]
     blocks += [('part.offset', d, offset[d, order]) for d in range(3)]
     blocks += [('part', k, record(k)[order]) for k in (ID, LEVEL)]
-    blocks += [('part', MASS, record(MASS)[order].astype('f4'))]
+    stored = [MASS] + ([VELOCITY, VELOCITY + 1, VELOCITY + 2] if velocity else [])
+    blocks += [('part', k, record(k)[order].astype('f4')) for k in stored]
     return [(name, level, codec.pack(x, zlevel)) for name, level, x in blocks], order
 
 

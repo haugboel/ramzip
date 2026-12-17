@@ -224,10 +224,11 @@ class _Store:
             self.add('part.tail', 0, lambda r: self.pack(tails[r]))
             self.position = self.each(lambda r: np.stack([self.part_record(r, k) for k in range(3)]))
             return
-        tracers.check(self.layout, tails)
+        tracers.check(tails)
+        velocity = self.layout[0].ntracer == 0                  # not interpolated from the grid
         coded = self.each(lambda r: tracers.encode(self.tree, r, self.amr[r].boxlen, self.layout[r].npart,
                                                    lambda k: self.part_record(r, k), int(self.options['offset_bits']),
-                                                   self.zlevel))
+                                                   self.zlevel, velocity))
         for r, (blocks, _) in enumerate(coded):
             for name, level, data in blocks:
                 self.out.add(name, r + 1, level, data)

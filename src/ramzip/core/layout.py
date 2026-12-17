@@ -142,6 +142,9 @@ def get_reals(w, pos, out):
     elif w[pos] == 8 * n:
         m = 2 * n
         out[:] = round_reals(w[pos + 1:pos + 1 + m].copy().view(np.float64))
+    elif w[pos] == 4 * n:
+        m = n
+        out[:] = w[pos + 1:pos + 1 + m].copy().view(np.float32)
     else:
         raise ValueError('Unexpected record length')
     if w[pos + m + 1] != w[pos]:
@@ -438,34 +441,3 @@ def write_cells(w, pos, real, numbl, nvar, ivar, gidx, field):
                 put_ints(w, pos + (c * nvar + ivar) * (size * n + 2), x.view(np.int32))
             first += n
             pos += 8 * nvar * (size * n + 2)
-
-
-@njit(nogil=True, cache=True)
-def compare_cells(w, pos, size, numbl, nvar, ivar, gidx, field):
-    """Compare what write_cells would write with the (rounded) contents of the file. Returns the number of
-    differences, the sum of the squared differences between the values, and the sum of the squared values"""
-    first = bad = 0
-    diff2 = sum2 = 0.0
-    for l in range(numbl.shape[0]):
-        for b in range(numbl.shape[1]):
-            n = numbl[l, b]
-            if ivar == 0:
-                bad += w[pos] != 4 or w[pos + 1] != l + 1 or w[pos + 2] != 4
-                bad += w[pos + 3] != 4 or w[pos + 4] != n or w[pos + 5] != 4
-            pos += 6
-            if n == 0:
-                continue
-            x, y = np.empty(n, field.dtype), np.empty(n, field.dtype)
-            for c in range(8):
-                for i in range(n):
-                    x[i] = field[gidx[first + i], c]
-                get_reals(w, pos + (c * nvar + ivar) * (size * n + 2), y)
-                x_bits, y_bits = x.view(np.int32), y.view(np.int32)
-                for i in range(x_bits.size):
-                    bad += x_bits[i] != y_bits[i]
-                for i in range(n):
-                    diff2 += (np.float64(x[i]) - y[i])**2
-                    sum2 += np.float64(y[i])**2
-            first += n
-            pos += 8 * nvar * (size * n + 2)
-    return bad, diff2, sum2

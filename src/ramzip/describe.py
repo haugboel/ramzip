@@ -18,7 +18,7 @@ def _precision(types):
     return text + (f', particles {BITS[types["part"]]}' if 'part' in types else ', no particles')
 
 
-def _strategy(meta):
+def _strategy(meta, ntracer):
     """Returns a list with one line per kind of data"""
     options, source, stored = meta['options'], meta['source_type'], meta['dtype']
     if source['amr'] == stored['amr']:
@@ -34,8 +34,9 @@ def _strategy(meta):
     if 'part' not in stored:
         lines.append('particles: none in the output')
     elif options['particles'] == 'cell':
-        lines += [f'particles: leaf cell and {options["offset_bits"]}-bit offsets, id, 32-bit mass',
-                  '           velocity and hydro values are interpolated from the grid']
+        lines.append(f'particles: leaf cell and {options["offset_bits"]}-bit offsets, id, 32-bit mass')
+        lines.append('           velocity and hydro values are interpolated from the grid' if ntracer else
+                     '           32-bit velocity')
     elif source['part'] == stored['part']:
         lines.append(f'particles: {BITS[stored["part"]]}, lossless')
     else:
@@ -90,5 +91,5 @@ def describe(filename):
         npart=sum(p.npart for p in particles), ntracer=particles[0].ntracer if particles else 0,
         source_type=meta['source_type'], stored_type=meta['dtype'], hilbert_bits=128 if head.quad else 64,
         original_size=meta['original_size'], size=size, ratio=meta['original_size'] / size,
-        lossless=is_lossless(meta), stored_as=_strategy(meta),
+        lossless=is_lossless(meta), stored_as=_strategy(meta, particles[0].ntracer if particles else 0),
         files=meta['other'] + [f'{stems[kind]}00001 ... {ncpu:05d}' for kind in (*GRID_FILES, 'part') if kind in stems])
